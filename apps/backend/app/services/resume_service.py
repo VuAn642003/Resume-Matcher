@@ -16,6 +16,7 @@ from app.prompt import prompt_factory
 from app.schemas.json import json_schema_factory
 from app.schemas.pydantic import StructuredResumeModel
 from .exceptions import ResumeNotFoundError, ResumeValidationError
+from .layout_analysis_service import get_resume_layout_storage_dir
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ class ResumeService:
             try:
                 result = self.md.convert(temp_path)
                 text_content = result.text_content
+                print(f"Text content: {text_content}")
             except Exception as e:
                 # Handle specific markitdown conversion errors
                 error_msg = str(e)
@@ -312,3 +314,25 @@ class ResumeService:
             }
 
         return combined_data
+
+    async def store_resume_layout(self, resume_id: str, layout: dict | None) -> Optional[str]:
+        """Persist layout JSON to storage with filename `<resume_id>.json`.
+
+        Returns the absolute path if saved, otherwise None.
+        """
+        if not layout:
+            logger.info("No layout JSON to store for resume", extra={"resume_id": resume_id})
+            return None
+        try:
+            storage_dir = get_resume_layout_storage_dir()
+            file_path = os.path.join(storage_dir, f"{resume_id}.json")
+            with open(file_path, "w", encoding="utf-8") as f:
+                json.dump(layout, f, ensure_ascii=False, indent=2)
+            logger.info("Stored resume layout JSON", extra={
+                "resume_id": resume_id,
+                "path": file_path,
+            })
+            return file_path
+        except Exception as e:
+            logger.warning(f"Failed to store layout for {resume_id}: {e}")
+            return None

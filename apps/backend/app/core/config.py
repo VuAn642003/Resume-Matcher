@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     EMBEDDING_BASE_URL: Optional[str] = None
     EMBEDDING_MODEL: Optional[str] = "dengcao/Qwen3-Embedding-0.6B:Q8_0"
 
+    # PDF layout analysis service
+    PDF_LAYOUT_ANALYZER_URL: Optional[str] = "http://localhost:5060"
+    PDF_LAYOUT_PARSE_TABLES_AND_MATH: bool = True
+
     model_config = SettingsConfigDict(
         env_file=os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, ".env"),
         env_file_encoding="utf-8",

@@ -28,6 +28,7 @@ from app.services import (
     JobKeywordExtractionError,
 )
 from app.schemas.pydantic import ResumeImprovementRequest
+from app.services.layout_analysis_service import LayoutAnalysisService
 
 resume_router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -54,6 +55,7 @@ async def upload_resume(
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ]
+    print("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", flush=True)
 
     if file.content_type not in allowed_content_types:
         raise HTTPException(
@@ -94,15 +96,30 @@ async def upload_resume(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"File size exceeds the 2 MB limit. Current size: {len(file_bytes) / 1024 / 1024:.2f} MB",
         )
-    
+        print("XXXXXXXXXXXXXXXXXXXXXX", flush=True)
+
     try:
+        print("YYYYYYYYYYYYYYYYYYYYY", flush=True)
         resume_service = ResumeService(db)
+        layout_json = None
+        if file.content_type == "application/pdf":
+            analyzer = LayoutAnalysisService()
+            layout_json = await analyzer.analyze_pdf_bytes(
+                file_bytes=file_bytes,
+                filename=file.filename,
+            )
+
         resume_id = await resume_service.convert_and_store_resume(
             file_bytes=file_bytes,
             file_type=file.content_type,
             filename=file.filename,
             content_type="md",
         )
+        saved_path = await resume_service.store_resume_layout(resume_id=resume_id, layout=layout_json)
+        print(f"Layout JSON saved xxxxxxxx: {saved_path}", flush=True)
+        if saved_path:
+            logger.info("Layout JSON saved", extra={"resume_id": resume_id, "path": saved_path})
+
     except ResumeValidationError as e:
         logger.warning(f"Resume validation failed: {str(e)}")
         raise HTTPException(
@@ -119,7 +136,7 @@ async def upload_resume(
         )
 
     return {
-        "message": f"File {file.filename} successfully processed as MD and stored in the DB",
+        "message": f"File {file.filename} successfully processed and stored",
         "request_id": request_id,
         "resume_id": resume_id,
     }
