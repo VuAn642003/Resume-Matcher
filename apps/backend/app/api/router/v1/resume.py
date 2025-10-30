@@ -28,6 +28,7 @@ from app.services import (
     JobKeywordExtractionError,
 )
 from app.schemas.pydantic import ResumeImprovementRequest
+from app.services.layout_service import LayoutExtractionService, LayoutExtractionError
 
 resume_router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -103,6 +104,21 @@ async def upload_resume(
             filename=file.filename,
             content_type="md",
         )
+
+        # Also generate layout JSON for PDF uploads using the same file bytes
+        layout_output_path = None
+        layout = None
+        if file.content_type == "application/pdf":
+            try:
+                layout_service = LayoutExtractionService()
+                layout_result = layout_service.extract_layout_and_save(
+                    file_bytes=file_bytes,
+                    filename=file.filename,
+                )
+                layout_output_path = layout_result.get("outputPath")
+                layout = layout_result.get("layout")
+            except Exception as le:
+                logger.warning(f"Layout generation skipped/failed: {le}")
     except ResumeValidationError as e:
         logger.warning(f"Resume validation failed: {str(e)}")
         raise HTTPException(
@@ -122,6 +138,8 @@ async def upload_resume(
         "message": f"File {file.filename} successfully processed as MD and stored in the DB",
         "request_id": request_id,
         "resume_id": resume_id,
+        "layout_output_path": layout_output_path,
+        "layout": layout,
     }
 
 
@@ -286,4 +304,62 @@ async def get_resume(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Error fetching resume data",
+        )
+
+
+@resume_router.post(
+    "/layout",
+    summary="Generate layout JSON (bbox, sections) for a PDF CV and save to apps/backend/cv",
+)
+async def generate_cv_layout(
+    request: Request,
+    file: UploadFile = File(...),
+):
+    request_id = getattr(request.state, "request_id", str(uuid4()))
+
+    if file.content_type != "application/pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file type. Only PDF is allowed for layout extraction.",
+        )
+
+    MAX_FILE_SIZE = 2 * 1024 * 1024
+
+    # Try to get size from content-length
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Empty file. Please upload a valid PDF.",
+        )
+    if len(file_bytes) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File size exceeds the 2 MB limit. Current size: {len(file_bytes) / 1024 / 1024:.2f} MB",
+        )
+
+    try:
+        service = LayoutExtractionService()
+        result = service.extract_layout_and_save(file_bytes=file_bytes, filename=file.filename)
+        return JSONResponse(
+            content={
+                "request_id": request_id,
+                "message": "Layout JSON generated and saved",
+                "output_path": result.get("outputPath"),
+                "layout": result.get("layout"),
+            }
+        )
+    except LayoutExtractionError as e:
+        logger.warning(f"Layout extraction failed: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e),
+        )
+    except Exception as e:
+        logger.error(
+            f"Error generating layout: {str(e)} - traceback: {traceback.format_exc()}"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error generating layout JSON",
         )
